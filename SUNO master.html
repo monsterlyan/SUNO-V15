@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Suno Pro Prompter V16 (Final Safe Mode)</title>
+    
+    <!-- 1. 오류 감지 스크립트 (가장 먼저 로드) -->
+    <script>
+        window.onerror = function(msg, url, line, col, error) {
+            var errorLog = document.getElementById('error-log');
+            var loading = document.getElementById('loading-screen');
+            if (errorLog) {
+                errorLog.style.display = 'block';
+                errorLog.innerHTML += "⚠️ <strong>오류 발생:</strong><br>" + msg + "<br>Line: " + line;
+                if(loading) loading.style.display = 'none';
+            }
+            return false;
+        };
+    </script>
+
+    <!-- 2. 필수 라이브러리 로드 (React, Tailwind) -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- 폰트 -->
+    <link href="https://fonts.googleapis.com/css2?family=Pretendard:wght@300;400;600;700;800&display=swap" rel="stylesheet">
+
+    <!-- 3. 스타일 정의 -->
+    <style>
+        body { font-family: 'Pretendard', sans-serif; background-color: #050505; color: white; -webkit-tap-highlight-color: transparent; margin: 0; }
+        .glass { background: rgba(30, 30, 30, 0.5); backdrop-filter: blur(16px); border: 1px solid rgba(255, 255, 255, 0.08); }
+        .gradient-text { background: linear-gradient(to right, #ff416c, #ff4b2b); -webkit-background-clip: text; color: transparent; }
+        .lyric-box { font-family: 'Courier New', monospace; white-space: pre-wrap; line-height: 1.6; font-size: 13px; }
+        
+        .preset-btn { transition: all 0.2s; position: relative; overflow: hidden; }
+        .preset-btn:active { transform: scale(0.97); }
+        .selected-preset { border-color: #ff416c; background: rgba(255, 65, 108, 0.1); }
+        
+        .chart-badge { position: absolute; top: 0; right: 0; padding: 2px 6px; font-size: 9px; font-weight: bold; border-bottom-left-radius: 8px; }
+        
+        .tempo-btn.selected { background: #ff416c; color: white; border-color: #ff416c; font-weight: bold; }
+        .tempo-btn { background: rgba(255,255,255,0.05); color: #888; border: 1px solid rgba(255,255,255,0.1); }
+        
+        /* 로딩 화면 스타일 */
+        #loading-screen { position: fixed; inset: 0; background: #050505; display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 9999; }
+        .spinner { width: 40px; height: 40px; border: 4px solid #333; border-top-color: #ff416c; border-radius: 50%; animation: spin 1s linear infinite; margin-bottom: 20px; }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        
+        /* 에러 로그 스타일 */
+        #error-log { display: none; color: #ff6b6b; background: #222; padding: 20px; margin: 20px; border-radius: 8px; border: 1px solid #ff4444; font-family: monospace; font-size: 12px; z-index: 10000; position: relative; }
+    </style>
+</head>
+<body>
+
+    <!-- 로딩 화면 -->
+    <div id="loading-screen">
+        <div class="spinner"></div>
+        <p>Suno Pro V16 로딩 중...</p>
+        <p style="font-size: 12px; color: #666; margin-top: 10px;">(잠시만 기다려 주세요)</p>
+    </div>
+
+    <!-- 에러 표시 영역 -->
+    <div id="error-log"></div>
+
+    <!-- 앱 루트 -->
+    <div id="root"></div>
+
+    <script type="text/babel">
+        // 로딩 완료 처리
+        setTimeout(() => {
+            const loading = document.getElementById('loading-screen');
+            if(loading) loading.style.display = 'none';
+        }, 800);
+
+        const { useState, useEffect } = React;
+
+        // --- 1. 가사 DB (감성/카페/청춘) ---
+        const POOL = {
+            adj: ['Dreamy', 'Cozy', 'Blue', 'Eternal', 'Soft', 'Secret', 'Lazy', 'Midnight', 'Shining', 'Pastel', 'Neon', 'Urban'],
+            noun: ['Moment', 'Playlist', 'Breeze', 'Afternoon', 'Starlight', 'Memory', 'Sunday', 'Coffee', 'Universe', 'Crush', 'Vibe', 'Night'],
+            intro: ["(Tape rewind sound)\nBack to the start...", "(Soft rain falling)\nJust listen...", "(Ambient cafe noise)\nOrder for two...", "(Vinyl crackle)\nYeah, this vibe...", "(Phone typing sound)\nHey, are you there?"],
+            verse: ["Sunlight drawing lines across the floor\nDon't want to go outside anymore", "Your favorite song is playing on repeat\nTapping my shoes to this gentle beat", "The foam on my latte is disappearing fast\nTalking about the future and the past", "Walking down the street with headphones on\nWatching the colors of the breaking dawn"],
+            preChorus: ["Time slows down when you are near\nEverything suddenly becomes so clear", "I feel the rhythm taking control\nTouching the deepest part of my soul"],
+            chorus: ["Oh, just like a movie scene on the screen\nYou are the best thing I have ever seen\nLet's stay right here, don't let go\nWatching the world moving slow", "Baby, it's a cozy vibe, you and I\nUnderneath the pastel colored sky\nNo need to rush, we have all day\nChasing the worries far away"],
+            bridge: ["If the rain starts falling, let it fall\nI don't mind the weather at all", "Just breathe in deep, close your eyes\nWe are flying through the paradise"],
+            outro: ["(Fade out)\nYeah... so good...\n(Humming)", "Just like this...\nForever...\n(Fade out)", "Stay with me...\nIn this dream...\nGoodnight..."]
+        };
+
+        // --- 2. 템포 ---
+        const TEMPOS = [
+            { id: 'slow', label: 'Slow (휴식)', tag: 'Slow Tempo, Downtempo, Relaxing' },
+            { id: 'mid', label: 'Mid (그루브)', tag: 'Mid-Tempo, 100 BPM, Groovy' },
+            { id: 'up', label: 'Up (청량)', tag: 'Up-Tempo, 120 BPM, Bouncy' },
+            { id: 'fast', label: 'Fast (노동요)', tag: 'Fast Tempo, 130 BPM, Energetic' }
+        ];
+
+        // --- 3. 스타일 프리셋 ---
+        const STYLE_PRESETS = [
+            { id: 'newtro', icon: '🔥', label: 'Y2K 뉴트로 팝', badge: '차트 1위', badgeColor: 'bg-red-600', defaultTempo: 'up', tags: 'UK Garage, Y2K Pop, Jersey Club Beat, Soft Vocals, Dreamy, Catchy Hook, Addictive Melody, Minimal' },
+            { id: 'indie', icon: '☕', label: '한강 어쿠스틱', badge: '카페 선호', badgeColor: 'bg-orange-500', defaultTempo: 'mid', tags: 'Acoustic Pop, K-Indie Style, Guitar, Sweet Vocals, Spring Vibe, Easy Listening, Warm' },
+            { id: 'citypop', icon: '🌃', label: '서울 시티 팝', badge: '매장 음악', badgeColor: 'bg-purple-600', defaultTempo: 'mid', tags: 'City Pop, Retro 80s, Sophisticated, Groovy Bass, Synthesizer, Night Drive, Neon Atmosphere' },
+            { id: 'lofi', icon: '📚', label: '새벽 공부 Lo-fi', badge: '집중력 UP', badgeColor: 'bg-blue-600', defaultTempo: 'slow', tags: 'Lo-fi Hip Hop, Chill Beats, Rain Sound, Nostalgic, Background Music, Focus' },
+            { id: 'rnb', icon: '🕶️', label: '트렌디 R&B', badge: '힙한 감성', badgeColor: 'bg-indigo-600', defaultTempo: 'mid', tags: 'Trendy R&B, Soul, Groovy, Emotional, Urban, Smooth Vocals, Cafe Atmosphere' }
+        ];
+
+        const App = () => {
+            const [lyrics, setLyrics] = useState('');
+            const [title, setTitle] = useState('');
+            const [stylePrompt, setStylePrompt] = useState('');
+            const [selectedStyle, setSelectedStyle] = useState(STYLE_PRESETS[0]);
+            const [selectedTempo, setSelectedTempo] = useState(TEMPOS[2]);
+            const [copyStatus, setCopyStatus] = useState({ lyrics: false, style: false, title: false });
+
+            useEffect(() => { generateSong(); applyPreset(STYLE_PRESETS[0]); }, []);
+            useEffect(() => { updateStylePrompt(); }, [selectedStyle, selectedTempo]);
+
+            const generateSong = () => {
+                const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+                
+                const intro = pick(POOL.intro);
+                let v1 = pick(POOL.verse);
+                let v2 = pick(POOL.verse);
+                while(v1 === v2) v2 = pick(POOL.verse);
+                const pre = pick(POOL.preChorus);
+                const chorus = pick(POOL.chorus);
+                const bridge = pick(POOL.bridge);
+                const outro = pick(POOL.outro);
+
+                // *** V16: 강제 연장 태그 삽입 ***
+                const fullLyrics = `[Intro]
+(Long Instrumental Intro)
+${intro}
+
+[Verse 1]
+${v1}
+
+[Pre-Chorus]
+${pre}
+
+[Chorus]
+${chorus}
+
+[Instrumental Interlude]
+(Melodic Break - Keep the vibe going)
+
+[Verse 2]
+${v2}
+
+[Pre-Chorus]
+${pre}
+
+[Chorus]
+${chorus}
+
+[Bridge]
+${bridge}
+
+[Instrumental Solo]
+(Guitar or Synth Solo - High Energy)
+
+[Chorus]
+${chorus}
+
+[Big Finish]
+(All instruments together)
+
+[Outro]
+${outro}
+(Long Fade Out)`;
+
+                setLyrics(fullLyrics);
+                setTitle(`${pick(POOL.adj)} ${pick(POOL.noun)}`);
+            };
+
+            const applyPreset = (preset) => {
+                setSelectedStyle(preset);
+                const recommendTempo = TEMPOS.find(t => t.id === preset.defaultTempo);
+                setSelectedTempo(recommendTempo);
+            };
+
+            const updateStylePrompt = () => {
+                const lengthKeywords = "Extended Mix, Full Version, Progressive, Long Song";
+                const finalPrompt = `${lengthKeywords}, English Lyrics, ${selectedTempo.tag}, ${selectedStyle.tags}`;
+                setStylePrompt(finalPrompt);
+            };
+
+            const copyToClipboard = (text, type) => {
+                if(!text) return;
+                const ta = document.createElement("textarea");
+                ta.value = text;
+                document.body.appendChild(ta);
+                ta.select();
+                document.execCommand('copy');
+                document.body.removeChild(ta);
+                setCopyStatus(prev => ({ ...prev, [type]: true }));
+                setTimeout(() => setCopyStatus(prev => ({ ...prev, [type]: false })), 2000);
+            };
+
+            return (
+                <div className="min-h-screen pb-20 bg-[#0a0a0a] text-white">
+                    <div className="fixed inset-0 pointer-events-none">
+                        <div className="absolute top-[-20%] left-[-10%] w-[60%] h-[60%] bg-red-900/20 blur-[120px] rounded-full"></div>
+                        <div className="absolute bottom-[-10%] right-[-10%] w-[50%] h-[50%] bg-orange-900/20 blur-[120px] rounded-full"></div>
+                    </div>
+
+                    <div className="relative z-10 max-w-6xl mx-auto px-4 py-8">
+                        <header className="text-center mb-10">
+                            <h1 className="text-3xl md:text-4xl font-black tracking-tight mb-2">SUNO <span className="gradient-text">PRO V16</span></h1>
+                            <div className="inline-block bg-red-500/20 text-red-400 text-xs px-2 py-1 rounded-full border border-red-500/30 font-bold mb-1">
+                                🛑 길이 강제 연장 모드 (Length Enforcer)
+                            </div>
+                            <p className="text-gray-400 text-sm">연주 구간(Instrumental) 강제 삽입으로 3분 돌파</p>
+                        </header>
+
+                        <div className="grid md:grid-cols-2 gap-8">
+                            
+                            {/* LEFT: Lyrics */}
+                            <div className="space-y-4">
+                                <div className="flex items-center justify-between mb-2">
+                                    <h2 className="text-lg font-bold text-white flex items-center gap-2">📝 1. 가사 (연주구간 포함)</h2>
+                                    <button onClick={generateSong} className="bg-white text-black px-5 py-2 rounded-lg text-sm font-bold hover:scale-105 transition-transform shadow-lg flex items-center gap-2">
+                                        <span>🎲</span> 생성
+                                    </button>
+                                </div>
+                                <section className="glass rounded-2xl p-1 border-t-4 border-t-red-500 h-[650px] flex flex-col relative">
+                                    <div className="p-3 bg-black/30 rounded-t-xl border-b border-white/10 flex justify-between items-center">
+                                        <span className="text-[10px] text-red-400 font-mono">Instrumental Break 태그 적용됨</span>
+                                        <button onClick={() => copyToClipboard(lyrics, 'lyrics')} className={`text-xs px-3 py-1.5 rounded-lg font-bold transition-all ${copyStatus.lyrics ? 'bg-green-500 text-white' : 'bg-gray-700 hover:bg-white text-black'}`}>{copyStatus.lyrics ? '복사됨!' : '전체 복사'}</button>
+                                    </div>
+                                    <div className="flex-1 p-5 bg-black/40 overflow-y-auto lyric-box text-gray-300 rounded-b-xl leading-relaxed">
+                                        {lyrics}
+                                    </div>
+                                </section>
+                            </div>
+
+                            {/* RIGHT: Settings */}
+                            <div className="space-y-6">
+                                <div>
+                                    <h2 className="text-lg font-bold text-white mb-2">📌 2. 제목 (Title)</h2>
+                                    <section className="glass rounded-xl p-4 flex justify-between items-center border-l-4 border-l-orange-500">
+                                        <div className="text-lg font-bold text-white truncate mr-4">{title}</div>
+                                        <button onClick={() => copyToClipboard(title, 'title')} className={`shrink-0 px-3 py-2 rounded-lg text-xs font-bold transition-all ${copyStatus.title ? 'bg-green-500 text-white' : 'bg-gray-700 hover:bg-gray-600'}`}>{copyStatus.title ? '완료' : '복사'}</button>
+                                    </section>
+                                </div>
+
+                                <div>
+                                    <h2 className="text-lg font-bold text-white mb-2">🎵 3. 스타일 (차트 분석 추천)</h2>
+                                    <div className="grid grid-cols-2 gap-3 mb-4">
+                                        {STYLE_PRESETS.map(preset => (
+                                            <button key={preset.id} onClick={() => applyPreset(preset)} className={`preset-btn glass p-3 rounded-xl text-left border transition-all ${selectedStyle.id === preset.id ? 'selected-preset border-red-500' : 'border-white/10 hover:bg-white/5'}`}>
+                                                <div className="flex items-center gap-2 mb-1">
+                                                    <span className="text-xl">{preset.icon}</span>
+                                                    <span className="font-bold text-sm text-white">{preset.label}</span>
+                                                </div>
+                                                <div className="text-[10px] text-gray-400 truncate mb-1">{preset.tags.split(',')[0]}...</div>
+                                                <div className={`chart-badge text-white ${preset.badgeColor}`}>{preset.badge}</div>
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+
+                                <div>
+                                    <h2 className="text-lg font-bold text-white mb-2 flex items-center gap-2">⏱️ 4. 템포 (Tempo)</h2>
+                                    <div className="grid grid-cols-4 gap-2 mb-4">
+                                        {TEMPOS.map(t => (
+                                            <button key={t.id} onClick={() => setSelectedTempo(t)} className={`tempo-btn py-3 rounded-lg text-xs ${selectedTempo.id === t.id ? 'selected' : ''}`}>{t.label}</button>
+                                        ))}
+                                    </div>
+                                    <section className="glass rounded-xl p-4 border-t-4 border-t-red-500 relative shadow-xl">
+                                        <div className="absolute top-0 right-0 bg-red-600 text-white text-[10px] font-bold px-2 py-1 rounded-bl-lg">EXTENDED MIX</div>
+                                        <div className="bg-black/50 p-3 rounded-lg text-xs text-red-300 font-mono mb-3 break-words border border-white/5 leading-relaxed">
+                                            {stylePrompt}
+                                        </div>
+                                        <button onClick={() => copyToClipboard(stylePrompt, 'style')} className={`w-full py-3 rounded-xl font-bold text-sm transition-all flex items-center justify-center gap-2 ${copyStatus.style ? 'bg-green-600 text-white' : 'bg-white text-black hover:bg-gray-200'}`}>{copyStatus.style ? '복사 완료!' : '✨ 확장 프롬프트 복사'}</button>
+                                    </section>
+                                </div>
+                                <div className="pt-4 border-t border-white/10">
+                                    <a href="https://suno.com/create" target="_blank" className="block w-full py-3 rounded-xl bg-gray-800 hover:bg-gray-700 text-center text-sm text-gray-400 transition-colors font-bold">Suno.com 열기 ↗</a>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
+
